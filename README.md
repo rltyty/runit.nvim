@@ -1,11 +1,12 @@
 # runit.nvim
-Neovim plugin for one-click code execution
+A Neovim plugin for one-click code execution
 
 ## INTRODUCTION
 
-This plugin makes running code in your current buffer lightning fast and
-incredibly simple. Many popular languages like C, Java, Python, Go, JS, Perl,
-Shell, Lua, R, Rmarkdown, etc. are supported.
+This plugin makes running code in the editor's current buffer lightning-fast
+and incredibly easy. It supports a wide range of popular programming languages,
+including C, Java, Python, Go, JavaScript, Perl, Shell, Lua, R, R Markdown,
+and many more.
 
 ## Usage
 
@@ -79,13 +80,13 @@ Create a `.nvim.lua` (See `h: exrc`) under the project root directory.
 
 ## FAQ
 
-### Multi-process Output Order Problem
+### Multi-process Output Ordering Issues
 
-`Runit` runs programs in Neovim's command mode, and sometimes you may find
-that the output order is "unexpected". For example,
+`Runit` runs programs in Neovim's command-line mode, and you may occasionally
+notice that the output appears in an "unexpected" order.
 
-Suppose you run a C program like this — you expect the `date` output to come
-after the welcome message, but it doesn't.
+For example, consider the following C program. You might expect the output of
+`date` to appear after the welcome message, but that's not always what happens.
 
 ```c
 ...
@@ -108,33 +109,61 @@ Main process says hi
 Fri Aug 15 14:42:55 CST 2025
 ```
 
-**Reason for the Discrepancy**: When executed in Neovim, the process's
-`stdout` stream is connected to a pipe, not a terminal (TTY). The C standard
-library chooses the buffer mode of the stream based on the file type. TTY ->
-line-buffered, otherwise -> fully-buffered. Therefore, in Neovim, the output
-is fully-buffered, whereas in a terminal it is line-buffered.
+**Reason for the Discrepancy**
 
-In the program above, although the `printf(3)` message ends with `\n` — which
-normally triggers `fflush(3)` in line-buffered mode (i.e. when running in a
-terminal), which in turn calls the underlying `write(2)` syscall — in Neovim,
-`stdout` is fully-buffered, so `\n` has no special effect. `fflush(3)` will
-not be called until the buffer is full, or unless called explicitly. Calling
-`exit(3)` also flushes and closes all streams at program termination.
+The C standard library typically determines a stream's buffering mode based on
+the nature of the underlying I/O resource. A stream connected to a terminal
+(i.e., a TTY, typically represented by a character special file) is usually
+line-buffered, whereas a stream connected to a regular file or a pipe is
+usually fully-buffered.
 
-Meanwhile, `system(3)` spawns (`fork(2)` + `exec(3)` -> `exeve(2)`) a child
-process to run the `date` command. The child inherits, during `fork(2)`, a
-copy of its parent's open file descriptors, including `STDOUT_FILENO`, which
-still points to the same file table entry and further the same pipe. The child
-also inherits the parent's file streams and their buffers (copy-on-write), so
-the child's `stdout` buffer also contains "Main process says hi". However,
-when `execve(2)` loads the `date` program, the child gets a fresh process
-image — user space memory is wiped, giving it fresh file streams and empty
-buffers. After `date` is done, it calls `exit(3)`s, which `fflush(3)`es and
-`close(2)`s all its file streams, so we can see the date output right away.
-As long as the parent finishes after the child — `system(3)` guarantees this
-via `waitpid(2)` after the spawn — the output order will appear "unexpected".
-In reality, it is exactly what buffering rules dictate. It's also the case when
-you redirect the output to a file.
+When a process is executed in Neovim's command mode, the underlying I/O
+resource associated with its C standard I/O stream is a pipe rather than a
+TTY. Therefore, the `stdout` stream used here is typically fully-buffered.
+
+In the C program above, the `printf(3)` message ends with `\n`, which normally
+triggers a buffer flush when `stdout` is line-buffered (as is typically the
+case when the program is executed in a terminal). Flushing the stream sends
+its buffered data from user space to the underlying I/O resource, typically by
+invoking the `write(2)` system call with the associated file descriptor (on
+POSIX systems).
+
+However, in Neovim, `stdout` is fully-buffered, so `\n` has no special effect
+as it does in a line-buffered stream. Thus, the buffered output remains in
+user-space memory until the buffer is full, an explicit call to `fflush(3)` is
+made, or the program terminates normally. During normal termination, `exit(3)`
+flushes pending output and closes all open C standard I/O streams. Any file
+descriptors that remain open, such as those opened directly with `open(2)` and
+not associated with a C stream, are closed by the kernel when the process
+terminates.
+
+Meanwhile, `system(3)` invokes a command processor (typically `/bin/sh`) to
+execute the specified command. On POSIX systems, this behaves as if a child
+process were created using `fork(2)`, followed by execution of the command
+processor using `execve(2)`. The child inherits copies of its parent's open
+file descriptors, including `STDOUT_FILENO`, which still refers to the same
+underlying pipe. It also initially inherits copies of the parent's user-space
+memory, including the `stdout` stream and its buffer, through `fork(2)` (with
+copy-on-write semantics).
+
+However, when `execve(2)` loads the new program, say `date`, the child's
+process image is replaced. Its previous user-space memory, including the
+inherited C library stream buffers, is discarded. `date` starts with fresh
+runtime state and new standard I/O streams. When it terminates normally, its
+pending output is flushed, making it visible through the pipe.
+
+Meanwhile, the parent's buffered message remains in its own memory. Only after
+`system(3)` returns does the parent continue execution. Since `system(3)`
+waits for the command processor to finish before returning (typically using
+`waitpid(2)`), the command's output reaches the pipe before the parent
+eventually flushes its own buffer upon termination.
+
+This explains why the output order appears "unexpected": the `date` output
+appears first, followed by the welcome message. In reality, this is exactly
+what the buffering rules and process execution order dictate.
+
+The same behavior can also occur when you redirect the program's output to a
+regular file.
 
 ```sh
 > ./Debug/test/a.out > log
@@ -146,7 +175,7 @@ Main process says hi
 If you do need the "expected" order, either run the program in a terminal or
 **change** the code:
 
-- Option 1 : Flush the C library buffer explicitly before `system(3)`
+- Option 1 : Explicitly flush `stdout` before calling `system(3)`
 
 ```c
 printf("Main process says hi\n");
@@ -154,7 +183,7 @@ fflush(stdout);
 system("date");
 ```
 
-- Option 2: Disable the C library buffer for `stdout`
+- Option 2: Disable buffering for `stdout`
 
 Must be called before any I/O on `stdout`, typically at the start of `main()`.
 
