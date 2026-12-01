@@ -17,6 +17,10 @@ and many more.
 | `:RunBufArgs` | `<F16>` (`SHIFT+<F4>` or `<S-F4>`) |Run the code with arguments|
 
 
+After starting execution in Neovim's command-line mode, the command string is
+automatically copied to the system clipboard. This allows users to paste
+the command into a terminal and execute it outside Neovim.
+
 ## Installation
 
 Using [lazy.nvim](https://github.com/folke/lazy.nvim)

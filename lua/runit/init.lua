@@ -105,17 +105,23 @@ local run_buf = function()
   if not engine then
     return
   end
-  local cmd = '!'
+  local cmd = nil
   if engine == 'c' then             -- run c executable
-    cmd = cmd .. cmd_strs.c()
+    cmd = cmd_strs.c()
   elseif engine == 'java' then      -- run java class
-    cmd = cmd .. cmd_strs.java()
+    cmd = cmd_strs.java()
   elseif engine == 'rmarkdown' then -- run Rscript
-    cmd = cmd .. cmd_strs.rmarkdown()
+    cmd = cmd_strs.rmarkdown()
   else                              -- run normal script
-    cmd = cmd .. cmd_strs.script(engine)
+    cmd = cmd_strs.script(engine)
   end
-  vim.fn.setreg('c', cmd) -- copy the cmd string to the named register 'c'
+  -- copy the cmd string to the system clipboard in case user
+  -- may want to run it in the terminal outside Neovim
+  vim.fn.setreg('+', cmd)
+
+  local nvim_cmd = '!' .. cmd
+  -- copy the cmd string to the named register 'c' for later use
+  vim.fn.setreg('c', nvim_cmd)
 end
 
 local function run_buf_no_args()
