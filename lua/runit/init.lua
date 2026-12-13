@@ -57,38 +57,54 @@ cmd_strs.c = function()
 end
 
 local _cp_cache = {}
+
+local function clear_cp_for_root(root)
+  if root and _cp_cache[root] then
+    _cp_cache[root] = nil
+    vim.notify("Maven classpath cache cleared.", vim.log.levels.INFO, { title = "runit:java" })
+  end
+end
+
 -- automatically invalidates the cache whenever pom.xml is updated
 vim.api.nvim_create_autocmd("BufWritePost", {
   pattern = "pom.xml",
-  callback = function()
-    _cp_cache = {}
-    vim.notify("Maven classpath cache cleared.", vim.log.levels.INFO, { title = "runit:java" })
+  callback = function(ev)
+    clear_cp_for_root(vim.fs.dirname(ev.file))
   end,
 })
 
 cmd_strs.java = function()
+  local pom_file = vim.fs.find("pom.xml", { path = vim.fn.expand("%:p:h"), upward = true })[1]
+  local relpath = vim.fn.fnamemodify(vim.fn.expand("%:r"), ":.")
+  local cls = relpath:gsub("/", ".")
 
-  local function get_maven_classpath()
-    local cwd = vim.fn.getcwd()
-    if not _cp_cache[cwd] then
-      vim.notify("Maven class path retrieved and cached...", vim.log.levels.INFO, { title = "runit:java" })
-      local cp = vim.fn.system("mvn dependency:build-classpath -DforceStdout 2>&1 | grep '^/'")
-      _cp_cache[cwd] = cp:gsub("\n", "")
+  if pom_file then
+    local root = vim.fs.dirname(pom_file)
+    local mtime = vim.fn.getftime(pom_file)
+
+    local function get_maven_classpath()
+      local entry = _cp_cache[root]
+      if not entry or entry.mtime ~= mtime then -- cache miss or pom.xml modified externally
+        vim.notify("Maven classpath retrieved and cached...", vim.log.levels.INFO, { title = "runit:java" })
+        local cmd = "mvn -f " .. vim.fn.shellescape(pom_file)
+          .. " dependency:build-classpath -DforceStdout 2>&1 | grep '^/'"
+        local cp = vim.fn.system(cmd):gsub("\n", "")
+        entry = { cp = cp, mtime = mtime }
+        _cp_cache[root] = entry
+      end
+      return entry.cp
     end
-    return _cp_cache[cwd]
-  end
 
-  local cmd = {}
-  local relpath = vim.fn.fnamemodify(vim.fn.expand '%:r', ':.')
-  local cls = string.gsub(relpath, '/', '.')
-  if vim.fs.root(0, { 'pom.xml' }) then -- mvn project
-    cls = string.gsub(cls, 'src.%w+.java.', '') -- remove 'src/{main|test}/java'
-    local full_cp = "target/classes:target/test-classes:" .. get_maven_classpath()
-    cmd = { 'java', '-cp ' .. full_cp, cls }
+    cls = cls:gsub("^src%.%w+%.java%.", "") -- del 'src/{main|test}/java' prefix
+    local full_cp = table.concat({
+      root .. "/target/classes",
+      root .. "/target/test-classes",
+      get_maven_classpath(),
+    }, ":")
+    return table.concat({ "java", "-cp " .. vim.fn.shellescape(full_cp), cls }, " ")
   else
-    cmd = { 'java', '-cp .', '%' } -- JEP 330: Launch Single-File Source-Code Programs
+    return table.concat({ "java", "-cp .", "%" }, " ") -- JEP 330: Launch Single-File Source-Code Programs
   end
-  return table.concat(cmd, ' ')
 end
 
 cmd_strs.rmarkdown = function()
@@ -108,7 +124,7 @@ local run_buf = function()
   local cmd = nil
   if engine == 'c' then             -- run c executable
     cmd = cmd_strs.c()
-  elseif engine == 'java' then      -- run java class
+  elseif engine == 'java' then      -- run java class or code (JEP 330)
     cmd = cmd_strs.java()
   elseif engine == 'rmarkdown' then -- run Rscript
     cmd = cmd_strs.rmarkdown()
