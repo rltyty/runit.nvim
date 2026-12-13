@@ -65,6 +65,23 @@ local function clear_cp_for_root(root)
   end
 end
 
+local function buf_to_java_class(bufnr)
+  local path = vim.api.nvim_buf_get_name(bufnr or 0)
+  if path == "" or not path:match("%.java$") then
+    return nil
+  end
+
+  local normalized = path:gsub("\\", "/")
+  local rel = normalized:match("src/[^/]+/java/(.+)%.java$")
+  if rel then
+    return rel:gsub("/", ".")
+  end
+
+  -- Fallback if opened relative to project root without src/<set>/java/
+  local rel_cwd = vim.fn.fnamemodify(path, ":."):gsub("%.java$", "")
+  return rel_cwd:gsub("/", ".")
+end
+
 -- automatically invalidates the cache whenever pom.xml is updated
 vim.api.nvim_create_autocmd("BufWritePost", {
   pattern = "pom.xml",
@@ -75,8 +92,6 @@ vim.api.nvim_create_autocmd("BufWritePost", {
 
 cmd_strs.java = function()
   local pom_file = vim.fs.find("pom.xml", { path = vim.fn.expand("%:p:h"), upward = true })[1]
-  local relpath = vim.fn.fnamemodify(vim.fn.expand("%:r"), ":.")
-  local cls = relpath:gsub("/", ".")
 
   if pom_file then
     local root = vim.fs.dirname(pom_file)
@@ -95,12 +110,16 @@ cmd_strs.java = function()
       return entry.cp
     end
 
-    cls = cls:gsub("^src%.%w+%.java%.", "") -- del 'src/{main|test}/java' prefix
     local full_cp = table.concat({
       root .. "/target/classes",
       root .. "/target/test-classes",
       get_maven_classpath(),
     }, ":")
+
+    local cls = buf_to_java_class()
+    if not cls then
+      return nil
+    end
     return table.concat({ "java", "-cp " .. vim.fn.shellescape(full_cp), cls }, " ")
   else
     return table.concat({ "java", "-cp .", "%" }, " ") -- JEP 330: Launch Single-File Source-Code Programs
@@ -116,7 +135,7 @@ cmd_strs.script = function(e)
 end
 
 local run_buf = function()
-  vim.fn.setreg('c', '') -- clear named register "c
+  vim.fn.setreg('c', '')            -- clear named register "c
   local engine = engines[string.lower(vim.fn.expand '%:e')]
   if not engine then
     return
@@ -131,6 +150,11 @@ local run_buf = function()
   else                              -- run normal script
     cmd = cmd_strs.script(engine)
   end
+
+  if not cmd then
+    return false
+  end
+
   -- copy the cmd string to the system clipboard in case user
   -- may want to run it in the terminal outside Neovim
   vim.fn.setreg('+', cmd)
@@ -138,15 +162,21 @@ local run_buf = function()
   local nvim_cmd = '!' .. cmd
   -- copy the cmd string to the named register 'c' for later use
   vim.fn.setreg('c', nvim_cmd)
+
+  return true
 end
 
 local function run_buf_no_args()
-  run_buf()
+  if not run_buf() then
+    return
+  end
   vim.cmd(":" .. vim.fn.getreg("c"))
 end
 
 local function run_buf_args()
-  run_buf()
+  if not run_buf() then
+    return
+  end
   vim.api.nvim_feedkeys(":" .. vim.fn.getreg("c") .. " ", "n", false)
 end
 
