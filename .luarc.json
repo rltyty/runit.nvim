@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+
+  "runtime": {
+    "version": "LuaJIT",
+    "path": [
+      "lua/?.lua",
+      "lua/?/init.lua"
+    ],
+    "pathStrict": true
+  },
+
+  "diagnostics": {
+    "globals": ["vim"]
+  },
+
+  "workspace": {
+    "library": [
+      "lua",
+      "$VIMRUNTIME",
+      "${3rd}/luv/library",
+      "${3rd}/busted/library",
+      "${3rd}/luassert/library",
+      "~/.luarocks/share/lua/5.4"
+    ],
+    "checkThirdParty": false,
+    "maxPreload": 1000,
+    "preloadFileSize": 500
+  }
+}
